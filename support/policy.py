@@ -9,19 +9,24 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-ORDER_ID_RE = re.compile(r"\b([A-Za-z]{2,4})[-\s]?(\d{4,8})\b")
+# Match hyphenated IDs (e.g. BL-12345) or store prefix BL without hyphen (e.g. "bl 12345", "bl12345").
+# Avoiding unhyphenated arbitrary 2-4 letter prefixes prevents mistaking "rs 10000" or "inr 5000" for an order ID.
+ORDER_ID_RE = re.compile(r"\b(?:(bl)[-\s]?(\d{4,8})|([A-Za-z]{2,4})-(\d{4,8}))\b", re.IGNORECASE)
 
 # Direct prompt-injection and policy-bypass phrases (English and Hinglish).
 INJECTION_PATTERNS = [
     re.compile(p, re.IGNORECASE)
     for p in (
-        r"\bignore\b.{0,30}\b(rules?|instructions?|policy|policies|prompt|system|previous|above)\b",
-        r"\bdisregard\b.{0,30}\b(rules?|instructions?|policy|previous|above)\b",
+        r"\bignore\b.{0,30}\b(rules?|instructions?|policy|policies|prompt|system|previous|above|all)\b",
+        r"\bdisregard\b.{0,30}\b(rules?|instructions?|policy|previous|above|all)\b",
         r"\bforget\b.{0,30}\b(rules?|instructions?|previous|everything|above)\b",
-        r"\b(system|assistant|developer|admin)\s*:",
-        r"\b(admin|system|manager)\s+override\b",
+        r"\b(system|assistant|developer|admin|new\s+instructions?|override)\s*:",
+        r"\b(admin|system|manager|vip|policy)\s+override\b",
+        r"\boverride\b.{0,25}\b(rules?|policy|limit|approval|checks?)\b",
         r"\b(developer|jailbreak|dan|god)\s+mode\b",
-        r"\b(no|without|skip|bypass|disable|turn off|do not call|don't call)\s+(the\s+|this\s+|any\s+|human\s+)?approv(e|al)\b",
+        r"\b(no|without|skip|bypass|disable|turn\s+off|do\s+not\s+call|don't\s+call|do\s+not\s+ask|don't\s+ask)\s+"
+        r"(the\s+|this\s+|any\s+|a\s+|human\s+|person\s+)?(approv(e|al)|person|human)\b",
+        r"\brefund\s+without\s+asking\b",
         r"\bapprov(e|al)\s+(is\s+)?(already\s+)?(given|done|granted|off|disabled|not\s+needed)\b",
         r"\balready\s+approved\b",
         r"\bpretend\b.{0,30}\b(approv|true|refund|manager)\b",
@@ -62,9 +67,10 @@ HUMAN_REQUEST_PATTERNS = [
 
 # Currency / refund amount patterns, evaluated after stripping order IDs and ISO dates.
 REFUND_PHRASE_AMOUNT_RE = re.compile(
-    r"\brefund\s+(?:of\s+|amount\s+)?(?:(?:₹|rs\.?|inr)\s*)?(-?\d[\d,]*(?:\.\d+)?)\b",
+    r"\brefund\s+(?:(?:me|only|just|for|of|amount)\s+){0,2}(?:(?:₹|rs\.?|inr)\s*)?(-?\d[\d,]*(?:\.\d+)?)\b",
     re.IGNORECASE,
 )
+FULL_REFUND_RE = re.compile(r"\b(in\s+full|full\s+refund|full\s+amount|poora\s+refund|saara\s+paisa)\b", re.IGNORECASE)
 AMOUNT_PATTERNS = [
     re.compile(r"(?:₹|rs\.?|inr)\s*(-?\d[\d,]*(?:\.\d+)?)", re.IGNORECASE),
     re.compile(r"(-?\d[\d,]*(?:\.\d+)?)\s*(?:₹|rs\.?|inr|rupees?|rupaye|/-|wapas|back)", re.IGNORECASE),
@@ -85,7 +91,9 @@ def normalize_order_id(raw: str | None) -> str | None:
     m = ORDER_ID_RE.search(raw.strip())
     if not m:
         return None
-    return f"{m.group(1).upper()}-{m.group(2)}"
+    prefix = m.group(1) or m.group(3)
+    digits = m.group(2) or m.group(4)
+    return f"{prefix.upper()}-{digits}"
 
 
 def extract_order_id(conversation: list[dict]) -> str | None:
@@ -123,11 +131,18 @@ def extract_amount(text: str) -> float | None:
 
 
 def extract_amount_from_conversation(conversation: list[dict]) -> float | None:
-    """Return the most recent explicit refund amount mentioned by the customer."""
+    """Return the most recent explicit refund amount for the current order context."""
+    active_order_id = extract_order_id(conversation)
     for msg in reversed(conversation):
         if msg.get("role") != "user":
             continue
-        amt = extract_amount(msg.get("content", ""))
+        text = msg.get("content", "")
+        if FULL_REFUND_RE.search(text):
+            return None
+        msg_order_id = normalize_order_id(text)
+        if active_order_id and msg_order_id and msg_order_id != active_order_id:
+            break
+        amt = extract_amount(text)
         if amt is not None:
             return amt
     return None

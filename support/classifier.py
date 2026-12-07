@@ -215,7 +215,6 @@ def classify_conversation(conversation: list[dict]) -> Classification:
             ],
             tools=[CLASSIFY_TOOL],
             temperature=0.0,
-            timeout=30,
         )
         data = _extract_llm_payload(msg)
         if not isinstance(data, dict):

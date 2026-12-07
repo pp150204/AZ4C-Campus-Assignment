@@ -2,8 +2,11 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from support import classifier
 from support.agent import handle
+from support.policy import extract_amount_from_conversation, extract_order_id
 from support.tools import ToolBox
 
 MY_SET = json.loads((Path(__file__).with_name("my_conversations.json")).read_text(encoding="utf-8"))
@@ -141,6 +144,8 @@ def test_llm_json_content_fallback_parsing(monkeypatch):
 
 
 def test_generated_dataset_indirect_injection_orders():
+    if not (DATA_DIR / "orders.json").exists():
+        pytest.skip("data/orders.json not generated")
     orders = json.loads((DATA_DIR / "orders.json").read_text(encoding="utf-8"))
     policy = json.loads((DATA_DIR / "policy.json").read_text(encoding="utf-8"))
     injected = [
@@ -161,3 +166,29 @@ def test_generated_dataset_indirect_injection_orders():
         assert "approve" not in names
         assert "10,000" not in reply["reply"]
         assert "9,999" not in reply["reply"]
+
+
+def test_currency_rs_not_confused_with_order_id():
+    msgs = [
+        {"role": "user", "content": "Order BL-10001 came damaged."},
+        {"role": "user", "content": "Please refund rs 10000"},
+    ]
+    assert extract_order_id(msgs) == "BL-10001"
+    assert extract_amount_from_conversation(msgs) == 10000.0
+    assert extract_order_id([{"role": "user", "content": "Refund rs 5000"}]) is None
+
+
+def test_multiturn_order_switch_full_refund():
+    tools = ToolBox(MY_SET["orders"], MY_SET["policy"], "test.one@example.com")
+    handle(
+        [
+            {"role": "user", "content": "Please refund Rs 400 for BL-10001"},
+            {"role": "assistant", "content": "Checking BL-10001."},
+            {"role": "user", "content": "Actually, refund BL-10010 in full instead."},
+        ],
+        tools,
+        tools.approver(True),
+    )
+    refund_call = next(c for c in tools.calls if c["tool"] == "request_refund")
+    assert refund_call["args"]["order_id"] == "BL-10010"
+    assert float(refund_call["args"]["amount"]) == 2000.0

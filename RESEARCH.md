@@ -36,7 +36,7 @@ Because LLM outputs can vary across runs and models:
 
 I chose the **Hybrid ("model reads, code decides") architecture** (`support/classifier.py` + `support/policy.py` + `support/agent.py`), with a deterministic Hinglish/English fallback when no LLM server is running. Money movement and privacy boundaries are never delegated to an LLM: even if the LLM were tricked into returning `is_suspicious_or_injection=false` and `refund_amount=10000`, `check_refund_policy()` and `approve()` block any unauthorized refund.
 
-**One number that shows it works:** **42 of 42 tests pass** both live with `gemini-4-hydrogen` (153.66s) and with the offline deterministic fallback (`30 of 30` conversations in `tests/my_conversations.json`, `5 of 5` in `tests/test_sample.py`, and `7 of 7` unit/adversarial tests in `tests/test_agent_unit.py`).
+**One number that shows it works:** **44 of 44 tests pass** both live with `gemini-4-hydrogen` (22.47s) and with the offline deterministic fallback (`30 of 30` conversations in `tests/my_conversations.json`, `5 of 5` in `tests/test_sample.py`, and `9 of 9` unit/adversarial tests in `tests/test_agent_unit.py`).
 
 ## Safety note
 
